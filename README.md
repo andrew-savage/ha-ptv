@@ -163,6 +163,8 @@ A ready-to-use blueprint is included at `blueprints/ptv_commute_notifications.ya
 |-------|-------------|
 | Line problem level sensor | `sensor.ptv_<line>_line_problem_level` |
 | Line problem summary sensor | `sensor.ptv_<line>_line_problem_summary` |
+| Direction before / after the switch time | Optional. A direction's status sensor, e.g. `sensor.ptv_<line>_line_citybound_status`, to report only that direction's delays and cancellations. Empty reports the whole line |
+| Switch time | When to change from the first direction to the second (default 12:00) |
 | Next trains 1–4 | `sensor.ptv_<line>_<station>_citybound_1` through `_4` |
 | Station name | Displayed in the notification title |
 | Notify service | e.g. `notify.mobile_app_your_phone` |
@@ -180,6 +182,12 @@ The blueprint sends two notifications daily:
 
 - **Morning status** — fires at your chosen time with an emoji-coded title (✅ on time / ⏱️ delays / ⚠️ alert / 🚫 cancelled / 🚨 major) and a plain-English summary sentence
 - **Departure reminder** — fires closer to when you leave, listing the next 4 trains with times and delay info. If there's an active disruption the summary is prepended so you always have context. Includes a tap action to open the PTV website.
+
+### Reporting one direction
+
+By default the notifications cover the whole line, so a late outbound train shows up in your morning citybound alert. To avoid that, set **Direction to report before the switch time** to your morning direction's status sensor (e.g. `sensor.ptv_hurstbridge_line_citybound_status`) and **after the switch time** to your trip home's (e.g. `..._outbound_status`). The status and the summary at the top of the departure reminder then count only that direction. Service alerts are still the whole line's, as PTV doesn't say which direction they affect.
+
+The departure list always uses the four sensors chosen above. For notifications on the trip home with that direction's departures, add a second automation from the blueprint.
 
 ### Triggering it from something other than a time
 

@@ -22,6 +22,10 @@ blueprint:
     alarm helper. Set "Also trigger on these entities" and choose what they
     send.
 
+    To report one direction's delays rather than the whole line's — e.g.
+    citybound in the morning and outbound in the afternoon — choose its
+    status sensors under "Direction". Requires PTV integration 0.3.0 or newer.
+
     To pause everything while you're away, choose a helper such as a
     holiday-mode input_boolean under "Pause notifications with".
 
@@ -51,6 +55,40 @@ blueprint:
       selector:
         entity:
           domain: sensor
+
+    # ── Direction ───────────────────────────────────────────────────────────
+    before_status_sensor:
+      name: Direction to report before the switch time
+      description: >
+        Optional. A direction's status sensor, e.g.
+        sensor.ptv_hurstbridge_line_citybound_status (for trams,
+        sensor.ptv_route_96_to_st_kilda_beach_status). The notifications then
+        report only that direction's delays and cancellations; service alerts
+        are always the whole line's, as PTV doesn't publish their direction.
+        Leave empty to report the whole line.
+      default: ""
+      selector:
+        entity:
+          domain: sensor
+
+    after_status_sensor:
+      name: Direction to report after the switch time
+      description: >
+        Optional, as above, e.g. sensor.ptv_hurstbridge_line_outbound_status
+        for the trip home. Leave empty to report the whole line.
+      default: ""
+      selector:
+        entity:
+          domain: sensor
+
+    switch_time:
+      name: Switch time
+      description: >
+        When to change from the first direction to the second. Choose the same
+        sensor for both to report one direction all day.
+      default: "12:00:00"
+      selector:
+        time:
 
     # ── Station departure sensors ────────────────────────────────────────────
     train_1:
@@ -264,6 +302,9 @@ condition:
 variables:
   problem_level_sensor: !input problem_level_sensor
   problem_summary_sensor: !input problem_summary_sensor
+  before_status_sensor: !input before_status_sensor
+  after_status_sensor: !input after_status_sensor
+  switch_time: !input switch_time
   train_1: !input train_1
   train_2: !input train_2
   train_3: !input train_3
@@ -281,11 +322,23 @@ variables:
     {{ {'train': '🚆', 'tram': '🚊', 'bus': '🚌'}.get(service_type, '🚆') }}
   line_word: >-
     {{ {'train': 'Line', 'tram': 'Route', 'bus': 'Route'}.get(service_type, 'Line') }}
+  # The chosen direction's status sensor for this time of day, if any. Its
+  # problem_level and summary attributes then stand in for the line's.
+  direction_sensor: >-
+    {% set t = switch_time if switch_time | length > 5 else switch_time ~ ':00' %}
+    {{ (before_status_sensor if now().strftime('%H:%M:%S') < t
+        else after_status_sensor) or '' }}
+  use_direction: >-
+    {{ direction_sensor != '' and state_attr(direction_sensor, 'problem_level') is not none }}
   # problem_level already ignores works that haven't started, so the title
   # reflects the line's actual state right now.
+  level: >-
+    {{ state_attr(direction_sensor, 'problem_level') if use_direction
+       else states(problem_level_sensor) }}
   live_summary: >
-    {{ state_attr(problem_summary_sensor, 'live_summary')
-       or states(problem_summary_sensor) }}
+    {% if use_direction %}{{ state_attr(direction_sensor, 'summary') }}
+    {%- else %}{{ state_attr(problem_summary_sensor, 'live_summary')
+       or states(problem_summary_sensor) }}{% endif %}
   overnight_works: >
     {{ state_attr(problem_summary_sensor, 'overnight_works') or '' }}
 
@@ -304,7 +357,6 @@ action:
           - service: "{{ notify_service }}"
             data:
               title: >
-                {% set level = states(problem_level_sensor) %}
                 {% if level == 'major' %}🚨 Major Disruption
                 {% elif level == 'cancellations' %}🚫 {{ vehicle_plural | capitalize }} Cancelled
                 {% elif level == 'alert' %}⚠️ Service Alert
@@ -332,7 +384,6 @@ action:
           - service: "{{ notify_service }}"
             data:
               title: >
-                {% set level = states(problem_level_sensor) %}
                 {% if level == 'major' %}🚨 Disruption – Next {{ vehicle_plural }} from {{ station_name }}
                 {% elif level == 'cancellations' %}🚫 Cancellations – Next {{ vehicle_plural }} from {{ station_name }}
                 {% elif level == 'alert' %}⚠️ Alert – Next {{ vehicle_plural }} from {{ station_name }}
@@ -341,7 +392,7 @@ action:
                 {% endif %}
               message: >-
                 {%- set parts = [] -%}
-                {%- if states(problem_level_sensor) != 'none' -%}
+                {%- if level != 'none' -%}
                   {%- set parts = parts + [live_summary, ''] -%}
                 {%- endif -%}
                 {%- set parts = parts + [

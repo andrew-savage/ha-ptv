@@ -314,6 +314,19 @@ class PTVStatusSensor(CoordinatorEntity, SensorEntity):
         return "mdi:train"
 
     @property
+    def extra_state_attributes(self):
+        if not self._direction:
+            return None
+        # For the blueprint, which can report one direction in place of the
+        # line's problem level and summary sensors.
+        st = _stats(self.coordinator, self._line, self._direction)
+        return {
+            "problem_level": st.get("problem_level", "none"),
+            "summary": st.get("problem_summary_live", ""),
+            "overnight_works": _ld(self.coordinator, self._line).get("overnight_works_text", ""),
+        }
+
+    @property
     def device_info(self): return _device(self._line, _is_tram(self.coordinator))
 
 

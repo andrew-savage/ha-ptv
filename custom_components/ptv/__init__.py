@@ -27,12 +27,12 @@ from .const import (
     DEFAULT_OVERNIGHT_START, DEFAULT_OVERNIGHT_END, DEFAULT_PEAK_ON_WEEKENDS,
     DEFAULT_DELAY_THRESHOLD, DEFAULT_SCAN_INTERVAL, DEFAULT_STATION_COUNT,
     DIR_CITYBOUND, DIR_OUTBOUND, DIR_BOTH,
-    CONF_MODE, DEFAULT_MODE, MODE_TRAIN, api_base_for_mode, mode_info, routes_for_mode,
+    CONF_MODE, DEFAULT_MODE, MODE_TRAIN, MODE_TRAM, api_base_for_mode, mode_info, routes_for_mode,
     line_phrase, TUNNEL_SIDES,
     DOMAIN, KNOWN_STOP_IDS, METRO_LINES, OCCUPANCY_LABELS,
     PROBLEM_NONE, PROBLEM_DELAYS, PROBLEM_ALERT, PROBLEM_CANCELLATIONS, PROBLEM_MAJOR,
 )
-from .gtfs_static import download_and_cache_gtfs, get_next_n_scheduled, get_stop_ids, remove_gtfs_cache
+from .gtfs_static import download_and_cache_gtfs, get_direction_label, get_next_n_scheduled, get_stop_ids, remove_gtfs_cache
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["binary_sensor", "sensor"]
@@ -941,48 +941,62 @@ class PTVDataCoordinator(DataUpdateCoordinator):
     # Problem summary
     # ------------------------------------------------------------------ #
 
+    @staticmethod
+    def _problem_level(stats: dict, has_alerts: bool) -> str:
+        has_cancellations = stats["has_cancellations"]
+        if has_cancellations and (has_alerts or round(stats["max_delay_seconds"] / 60) >= 15):
+            return PROBLEM_MAJOR
+        if has_cancellations:
+            return PROBLEM_CANCELLATIONS
+        if has_alerts:
+            return PROBLEM_ALERT
+        if stats["has_delays"]:
+            return PROBLEM_DELAYS
+        return PROBLEM_NONE
+
+    @staticmethod
+    def _summary(subject: str, stats: dict, alert_part: str) -> str:
+        """TTS-friendly sentence, e.g. "Hurstbridge line: 2 services delayed up to 7 minutes."."""
+        parts = [alert_part] if alert_part else []
+        if stats["has_cancellations"]:
+            n = len(stats["cancelled_trips"])
+            parts.append(f"{n} service{'s' if n!=1 else ''} cancelled")
+        if stats["has_delays"]:
+            n, max_min = stats["delay_count"], round(stats["max_delay_seconds"] / 60)
+            parts.append(
+                f"{n} service{'s' if n!=1 else ''} "
+                f"delayed up to {max_min} minute{'s' if max_min!=1 else ''}"
+            )
+        if not parts:
+            return f"{subject} is running normally."
+        return f"{subject}: " + "; ".join(parts) + "."
+
+    def _direction_phrase(self, line: str, direction: str) -> str:
+        """"citybound" for trains; trams' destination, e.g. "to East Coburg"."""
+        if self.mode != MODE_TRAM:
+            return direction
+        route_id = routes_for_mode(self.mode).get(line, "")
+        dest = get_direction_label(
+            self.gtfs_cache or {}, route_id, 1 if direction == DIR_CITYBOUND else 0)
+        return f"to {dest}" if dest else direction
+
     def _build_problem_summary(self, results):
         for line in self.monitored_lines:
             data = results[line]
             has_alerts = data.get("live_alert_count", data["alert_count"]) > 0
-            has_cancellations = data["has_cancellations"]
-            has_delays = data["has_delays"]
-            max_min = round(data["max_delay_seconds"] / 60)
-
-            # Determine level
-            if has_cancellations and (has_alerts or max_min >= 15):
-                level = PROBLEM_MAJOR
-            elif has_cancellations:
-                level = PROBLEM_CANCELLATIONS
-            elif has_alerts:
-                level = PROBLEM_ALERT
-            elif has_delays:
-                level = PROBLEM_DELAYS
-            else:
-                level = PROBLEM_NONE
-
-            data["problem_level"] = level
-
-            # Build TTS-friendly summaries. problem_summary lists overnight
-            # works even out of hours (tagged with their window);
-            # problem_summary_live covers only what is happening right now.
-            disruptions = []
-            if has_cancellations:
-                n = len(data["cancelled_trips"])
-                disruptions.append(f"{n} service{'s' if n!=1 else ''} cancelled")
-            if has_delays:
-                disruptions.append(
-                    f"{data['delay_count']} service{'s' if data['delay_count']!=1 else ''} "
-                    f"delayed up to {max_min} minute{'s' if max_min!=1 else ''}"
-                )
-
-            def summarise(alert_part: str) -> str:
-                parts = ([alert_part] if alert_part else []) + disruptions
-                if not parts:
-                    return f"{line_phrase(self.mode, line)} is running normally."
-                return f"{line_phrase(self.mode, line)}: " + "; ".join(parts) + "."
-
-            data["problem_summary"] = summarise(
-                data["alert_text"] if data["alert_count"] > 0 else ""
-            )
-            data["problem_summary_live"] = summarise(data["live_alert_text"])
+            data["problem_level"] = self._problem_level(data, has_alerts)
+            # problem_summary lists overnight works even out of hours (tagged
+            # with their window); problem_summary_live covers only what is
+            # happening right now.
+            subject = line_phrase(self.mode, line)
+            data["problem_summary"] = self._summary(
+                subject, data, data["alert_text"] if data["alert_count"] > 0 else "")
+            data["problem_summary_live"] = self._summary(
+                subject, data, data["live_alert_text"])
+            # Each direction's own delays and cancellations, with the line's
+            # alerts: PTV doesn't say which direction those affect.
+            for direction, stats in data["by_direction"].items():
+                stats["problem_level"] = self._problem_level(stats, has_alerts)
+                stats["problem_summary_live"] = self._summary(
+                    f"{subject} {self._direction_phrase(line, direction)}",
+                    stats, data["live_alert_text"])
