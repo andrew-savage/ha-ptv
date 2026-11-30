@@ -58,7 +58,9 @@ The delay, cancellation and status entities are also created for each direction 
 | `binary_sensor.ptv_<line>_<direction>_delays` | ON when delays ≥ 5 min in that direction |
 | `binary_sensor.ptv_<line>_<direction>_cancellations` | ON when services in that direction are cancelled |
 
-`<direction>` is `citybound` or `outbound`. For trams, as with departures, the entity IDs keep these words, but the names use the destination, e.g. "PTV Route 96 To St Kilda Beach Max Delay".
+`<direction>` is `citybound` or `outbound` for trains. For trams it is the destination, as with departures, e.g. `sensor.ptv_route_96_to_st_kilda_beach_max_delay` ("PTV Route 96 To St Kilda Beach Max Delay").
+
+With two entries for the same line, Home Assistant adds `_2` to the second set of entity IDs in the order they are created, which can mix the two entries. Rename them under **Settings → Entities** if you keep both.
 
 Service alerts stay line-wide. PTV publishes alerts against a line, not a direction, so they're only on the line's alert and status sensors. A service whose direction can't be determined (rare: the timetable normally has it) counts towards the line's figures but not either direction's.
 
